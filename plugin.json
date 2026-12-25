@@ -3,5 +3,5 @@
 	"name": "shin.billion-context",
 	"version": "0.1.0",
 	"title": "Billion Context",
-	"description": "Model-driven context compression (ACP) for Pi Roam: an in-process ledger folds consumed conversation ranges out of model requests; compress/decompress/search_context/acp_status are direct model tools."
+	"description": "Model-driven context compression (ACP) for Pi Roam: the plugin starts and attaches to the bili proxy, exposes compress/decompress/search_context/acp_status as model tools, and embeds the proxy's Web UI as an app."
 }

@@ -18,7 +18,23 @@ bili start          # default 127.0.0.1:8787; Web UI at /__bili/sessions
 
 ## Install
 
-Pi Roam loads plugins from the family root `~/.config/pi/plugins/<folder>`:
+**Option 1: Pi Roam plugin install (recommended, macOS / Linux).**
+
+```bash
+pi-roam plugin install npm:billion-context-pi-roam
+```
+
+Or click **Add plugin** on Pi Roam's Plugins page and enter `npm:billion-context-pi-roam`.
+
+**Option 2: install from a git source.**
+
+```bash
+pi-roam plugin install git:github.com/mimadiule/billion-context-pi-roam
+```
+
+**Option 3: manual copy (Windows and other symlink-restricted environments).**
+
+Pi Roam's plugin staging fails on Windows with EPERM (symlink, ERNDL-1059); a manual copy is the reliable path. Pi Roam loads plugins from the family root `~/.config/pi/plugins/<folder>`:
 
 ```bash
 npm install -g billion-context-pi-roam
@@ -27,13 +43,13 @@ cp -r "$(npm root -g)/billion-context-pi-roam/." ~/.config/pi/plugins/pi-billion
 rm -rf ~/.config/pi/plugins/pi-billion-context/node_modules
 ```
 
-or from git:
+Or:
 
 ```bash
 git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plugins/pi-billion-context
 ```
 
-Note: on Windows, Pi Roam's plugin staging can fail with EPERM (symlink); a manual copy is the reliable path. Restart Pi Roam (or apply the plugin in settings) after installing.
+Restart Pi Roam (or apply the plugin in settings) after installing.
 
 ## Configuration
 

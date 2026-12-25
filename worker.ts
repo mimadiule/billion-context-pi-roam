@@ -6,7 +6,7 @@
 import { contribute, defineFacet, str } from "@earendil-works/pi-roam/v1";
 import { defineExtension, type Extension, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
-import { fetchManifest, forwardTool, type ManifestTool } from "./client.ts";
+import { forwardTool, type ManifestTool, waitForManifest } from "./client.ts";
 import { getConversationId, installFetchPatch, setConversationId } from "./patch.ts";
 import { billionContextPlugin } from "./plugin.ts";
 
@@ -44,7 +44,7 @@ export default defineFacet((host) => {
 		const extensions = part.writable<readonly Extension[]>([]);
 		part.contribute(HarnessPlugins, extensions);
 		part.onLive(async () => {
-			const manifest = await fetchManifest();
+			const manifest = await waitForManifest();
 			if (!manifest?.toolNames?.length || !manifest.tools?.anthropic?.length) return; // self-disable: no proxy, no tools
 			const byName = new Map(
 				manifest.tools.anthropic.filter((t) => manifest.toolNames?.includes(t.name)).map((t) => [t.name, t]),

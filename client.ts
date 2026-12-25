@@ -1,7 +1,7 @@
 // bili cooperative plugin protocol v2 client (docs/plugin-protocol.md):
 // the plugin is a thin pipe — tool schemas and compression philosophy come from the
 // running proxy via the manifest, executions forward verbatim, results return verbatim.
-import { DEFAULT_ORIGIN } from "./config.ts";
+import { readConfigSync } from "./config.ts";
 
 export type ManifestTool = { name: string; description?: string; input_schema?: unknown };
 export type Manifest = {
@@ -17,20 +17,6 @@ export function proxyOrigin(): string {
 	return env?.BILLION_CONTEXT_PROXY ?? readConfigSync().origin;
 }
 
-// the manifest fetch and the patch both need the origin before any async config read has landed
-import { readFileSync } from "node:fs";
-import { CONFIG_PATH } from "./config.ts";
-
-function readConfigSync(): { origin: string } {
-	try {
-		const parsed = JSON.parse(readFileSync(CONFIG_PATH, "utf8")) as { origin?: string };
-		if (typeof parsed.origin === "string" && parsed.origin) return parsed as { origin: string };
-	} catch {
-		// defaults
-	}
-	return { origin: DEFAULT_ORIGIN };
-}
-
 /** The proxy's tool manifest, or undefined when the proxy is not reachable (self-disable). */
 export async function fetchManifest(): Promise<Manifest | undefined> {
 	try {
@@ -39,6 +25,19 @@ export async function fetchManifest(): Promise<Manifest | undefined> {
 		return (await response.json()) as Manifest;
 	} catch {
 		return undefined;
+	}
+}
+
+/** Poll for the manifest while the proxy may still be starting up (server facet spawns it). */
+export async function waitForManifest(timeoutMs = 20_000, pollMs = 300): Promise<Manifest | undefined> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const manifest = await fetchManifest();
+		if (manifest?.toolNames?.length) return manifest;
+		if (Date.now() >= deadline) return undefined;
+		const { promise, resolve } = Promise.withResolvers<void>();
+		setTimeout(resolve, pollMs);
+		await promise;
 	}
 }
 

@@ -58,9 +58,23 @@ bili start          # 默认 127.0.0.1:8787；Web UI: http://127.0.0.1:8787/__bi
 
 ## 安装
 
-Pi Roam 的插件目录是 family root：`~/.config/pi/plugins/<文件夹名>`。
+**方式一：Pi Roam 插件安装（推荐，macOS / Linux）。**
 
-**方式一：npm 安装 + 拷贝。**
+```bash
+pi-roam plugin install npm:billion-context-pi-roam
+```
+
+或在 Pi Roam 的 Plugins 页面点 **Add plugin**，填入 `npm:billion-context-pi-roam`。
+
+**方式二：从 git 源安装。**
+
+```bash
+pi-roam plugin install git:github.com/mimadiule/billion-context-pi-roam
+```
+
+**方式三：手动拷贝（Windows 等符号链接受限环境）。**
+
+Pi Roam 的插件 staging 在 Windows 上会因符号链接权限失败（EPERM，ERNDL-1059），手工拷贝是当前可靠的安装路径。Pi Roam 的插件目录是 family root：`~/.config/pi/plugins/<文件夹名>`。
 
 ```bash
 npm install -g billion-context-pi-roam
@@ -69,9 +83,7 @@ cp -r "$(npm root -g)/billion-context-pi-roam/." ~/.config/pi/plugins/pi-billion
 rm -rf ~/.config/pi/plugins/pi-billion-context/node_modules
 ```
 
-> Windows 注意：Pi Roam 的插件 staging 在 Windows 上可能因符号链接权限失败（EPERM），手工拷贝是当前可靠的安装路径。
-
-**方式二：从 git 源安装。**
+或：
 
 ```bash
 git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plugins/pi-billion-context

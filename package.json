@@ -1,7 +1,7 @@
 {
 	"name": "billion-context-pi-roam",
 	"version": "0.1.0",
-	"description": "Billion-Context (ACP) for Pi Roam — model-driven context compression as a native Pi Roam plugin. An in-process ledger folds consumed conversation ranges out of every model request; compress/decompress/search_context/acp_status run as direct model tools. No proxy, no child processes.",
+	"description": "Billion-Context (ACP) for Pi Roam — model-driven context compression as a native Pi Roam plugin. The plugin self-starts the bili proxy (no console window, parent-pid watchdog), forwards compress/decompress/search_context/acp_status to it, and embeds its Web UI as a Pi Roam app.",
 	"keywords": [
 		"pi-roam",
 		"pi",
@@ -28,13 +28,17 @@
 		"client.ts",
 		"config.ts",
 		"plugin.ts",
+		"proxy.ts",
 		"server.ts",
 		"worker.ts",
+		"messages.ts",
+		"web.tsx",
 		"plugin.json",
 		"tsconfig.json",
 		"biome.json",
 		"README.md",
 		"README.en.md",
+		"CHANGELOG.md",
 		"LICENSE"
 	],
 	"engines": {
