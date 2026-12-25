@@ -5,17 +5,16 @@
 > **⚠️ Beta notice — do not use in production**
 > This project (**v0.1.0**) is a work-in-progress beta, and [Pi Roam](https://pi.dev) itself iterates fast. Expect breaking changes and rough edges.
 
-Billion-Context (ACP) for Pi Roam — model-driven context compression as a **fully in-process** native plugin. Instead of a hard cutoff, the model gets a `compress` tool and decides **when** and **what** to compress, writing high-fidelity summaries that recycle context space while keeping the load-bearing details (file paths, decisions, error messages).
+Billion-Context (ACP) for Pi Roam — model-driven context compression via the [billion-context](https://github.com/ranxianglei/billion-context) cooperative plugin protocol v2, the same protocol family as [billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh) and [billion-context-pi](https://github.com/ranxianglei/billion-context-pi). Instead of a hard cutoff, the model gets a `compress` tool and decides **when** and **what** to compress, writing high-fidelity summaries that recycle context space while keeping the load-bearing details.
 
-Same architecture as [billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh) on DeepSeek Harness: **no proxy, no child processes, no terminal windows** — the compression ledger lives inside the plugin and folds the request history in place at the fetch layer.
+The plugin is a thin pipe: it routes model requests through the local bili proxy with identity headers, and registers verbatim the tools the proxy's manifest serves (schemas come from the proxy — single source of truth, no drift). Compression, folding, refs and nudges all live in the proxy; if it is unreachable the plugin self-disables (uncompressed, but never broken). The plugin itself spawns no processes.
 
-## How it works
+## Prerequisites
 
-1. **fetch patch** — wraps `globalThis.fetch` in the Pi Roam server and every session worker. Each request to a configured model host is reconciled against the in-process ledger (content-hash alignment, stable `mNNNNN` refs), then folded: compressed ranges are replaced by an `[ACP] Compressed mX–mY` summary message. Fold boundaries auto-expand so toolCall/toolResult pairs never split.
-2. **model tools** — four direct tools (`direct: true`, in the model's function list): `compress` writes a fold (re-compressing the same range distills it, tier 2/3), `decompress` restores originals read-only, `search_context` searches summaries and folded originals, `acp_status` reports the context breakdown and compressible ranges.
-3. **system-prompt section** — one-time ACP guidance.
-
-The ledger persists per conversation under `~/.local/share/billion-context-pi-roam/` and survives restarts.
+```bash
+npm install -g billion-context
+bili start          # default 127.0.0.1:8787; Web UI at /__bili/sessions
+```
 
 ## Install
 
@@ -43,6 +42,7 @@ The plugin reads `~/.config/pi/billion-context.json`:
 ```json
 {
   "enabled": true,
+  "origin": "http://127.0.0.1:8787",
   "hosts": ["llm.keboda.com"],
   "contextWindow": 200000
 }
@@ -51,10 +51,22 @@ The plugin reads `~/.config/pi/billion-context.json`:
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Master switch; `false` installs no patch and registers no tools |
-| `hosts` | `[]` (**required**) | Model-API hosts whose requests pass through the ledger (exact or subdomain match); loopback never does |
-| `contextWindow` | `200000` | Context window used for the pressure math in `acp_status` |
+| `origin` | `http://127.0.0.1:8787` | Local bili proxy address (env `BILLION_CONTEXT_PROXY` overrides — same as MITM mode) |
+| `hosts` | `[]` (**required**) | Model-API hosts routed through bili (exact or subdomain match); loopback never passes |
+| `contextWindow` | `200000` | Context window reported to the proxy (authoritative for its nudge pressure math) |
 
-**Verify**: in a new session ask the model to call `acp_status` — a CONTEXT BREAKDOWN means it is mounted.
+**Verify**: in a new session ask the model to call `acp_status` — bili's block ledger means it is mounted; the session list should show `clientHint: pi-roam`.
+
+## Tools
+
+The tool set and schemas are served by the running proxy's manifest; typically:
+
+| Tool | Purpose |
+|---|---|
+| `compress` | Replace a consumed conversation range with your own compact summary; re-compressing a block distills it (tier 2/3) |
+| `decompress` | Restore a block's original content (read-only) |
+| `search_context` | Search block summaries and folded originals by keyword |
+| `acp_status` | Context breakdown: token view, block ledger, compressible ranges |
 
 ## Architecture
 
@@ -62,18 +74,19 @@ The plugin reads `~/.config/pi/billion-context.json`:
 ├── plugin.json    # Pi Roam plugin manifest (shin.billion-context)
 ├── plugin.ts      # plugin entry
 ├── server.ts      # server facet: installs the fetch patch
-├── worker.ts      # worker facet: fetch patch + four direct tools + ACP system-prompt section
-├── patch.ts       # globalThis.fetch patch (host matching, message folding, idempotent)
-└── acp.ts         # in-process ACP kernel: ledger, ref reconciliation, folding, distillation, search, status, persistence
+├── worker.ts      # worker facet: fetch patch + session identity + manifest-driven tools (protocol §1/§3)
+├── patch.ts       # globalThis.fetch patch: identity headers + /bili/ pass-through routing (protocol §2)
+├── client.ts      # protocol client: manifest fetch + tool forwarding (protocol §1/§3)
+└── config.ts      # ~/.config/pi/billion-context.json
 ```
 
 ## Acknowledgments
 
 | Upstream | Author | Role |
 |---|---|---|
-| **[billion-context](https://github.com/ranxianglei/billion-context)** | [ranxianglei](https://github.com/ranxianglei) | Origin of the ACP philosophy and tool semantics |
+| **[billion-context](https://github.com/ranxianglei/billion-context)** | [ranxianglei](https://github.com/ranxianglei) | The compression kernel and proxy (bili); definer of the cooperative plugin protocol |
+| **[billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh)** | [ranxianglei](https://github.com/ranxianglei) | DeepSeek Harness adapter; model for this repo's packaging and docs |
 | **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | Official pi.dev adapter |
-| **[billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh)** | [ranxianglei](https://github.com/ranxianglei) | DeepSeek Harness adapter; model for the in-process, zero-proxy route and this repo's packaging |
 | **[Pi Roam](https://pi.dev)** | Earendil Inc | The host platform this plugin extends |
 
 ## License

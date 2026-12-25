@@ -24,9 +24,9 @@
 		"url": "https://github.com/mimadiule/billion-context-pi-roam/issues"
 	},
 	"files": [
-		"acp.ts",
 		"patch.ts",
 		"client.ts",
+		"config.ts",
 		"plugin.ts",
 		"server.ts",
 		"worker.ts",

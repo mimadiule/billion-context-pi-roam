@@ -1,7 +1,7 @@
-// fetch patch: routes configured model hosts through the in-process ACP ledger.
-// No proxy, no child processes: the request history is folded in place, then sent
-// to the model host exactly as the harness addressed it.
-import { foldRequest, readConfig } from "./acp.ts";
+// fetch patch, cooperative plugin mode: stamp the identity headers on every model request
+// and route matched hosts through the proxy's /bili/ pass-through. Errors fall through to
+// the original request — the patch can never break a model call.
+import { readConfig } from "./config.ts";
 
 const PATCHED = Symbol("shin.billion-context.patched");
 
@@ -17,9 +17,17 @@ export function getConversationId(): string {
 
 function hostMatches(hosts: string[], url: URL): boolean {
 	const host = url.hostname;
-	const loopback = /^localhost$|^127\.|^::1|\[::1\]/.test(host);
-	if (loopback) return false;
+	if (/^localhost$|^127\.|^::1|\[::1\]/.test(host)) return false;
 	return hosts.some((h) => h === host || host.endsWith(`.${h}`));
+}
+
+function stampHeaders(headers: Headers, body: Record<string, unknown>, contextWindow: number): Headers {
+	headers.set("x-bili-plugin", "pi-roam");
+	headers.set("x-bili-plugin-conversation", conversationId);
+	headers.set("x-bili-plugin-context-window", String(contextWindow));
+	if (typeof body.model === "string") headers.set("x-bili-plugin-model", body.model);
+	headers.set("x-bili-plugin-agent", "main");
+	return headers;
 }
 
 export function installFetchPatch(): boolean {
@@ -33,35 +41,26 @@ export function installFetchPatch(): boolean {
 			const config = await readConfig();
 			if (config.enabled && config.hosts.length > 0) {
 				const url = input instanceof URL ? input : input instanceof Request ? new URL(input.url) : new URL(input);
-				if (url.protocol === "https:" || url.protocol === "http:") {
-					if (hostMatches(config.hosts, url)) {
-						const method = (input instanceof Request ? input.method : (init?.method ?? "GET")).toUpperCase();
-						if (method === "POST") {
-							let rawBody: string | undefined;
-							if (input instanceof Request) rawBody = await input.clone().text();
-							else if (typeof init?.body === "string") rawBody = init.body;
-							if (rawBody) {
-								let body: unknown;
-								try {
-									body = JSON.parse(rawBody);
-								} catch {
-									body = undefined;
-								}
-								if (
-									body &&
-									typeof body === "object" &&
-									Array.isArray((body as Record<string, unknown>).messages)
-								) {
-									const parsed = body as Record<string, unknown>;
-									const folded = await foldRequest(conversationId, parsed.messages as unknown[]);
-									parsed.messages = folded;
-									const newBody = JSON.stringify(parsed);
-									if (input instanceof Request)
-										return original(new Request(url, { method, body: newBody, headers: input.headers }));
-									return original(url, { ...init, body: newBody });
-								}
-							}
+				if ((url.protocol === "https:" || url.protocol === "http:") && hostMatches(config.hosts, url)) {
+					const rawBody =
+						input instanceof Request
+							? await input.clone().text()
+							: typeof init?.body === "string"
+								? init.body
+								: undefined;
+					const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : undefined;
+					if (body && Array.isArray(body.messages)) {
+						const target = new URL(
+							`${config.origin}/bili/${url.protocol}//${url.host}${url.pathname}${url.search}`,
+						);
+						if (input instanceof Request) {
+							const headers = stampHeaders(new Headers(input.headers), body, config.contextWindow);
+							return original(
+								new Request(target, { method: input.method, body: JSON.stringify(body), headers }),
+							);
 						}
+						const headers = stampHeaders(new Headers(init?.headers), body, config.contextWindow);
+						return original(target, { ...init, body: JSON.stringify(body), headers });
 					}
 				}
 			}

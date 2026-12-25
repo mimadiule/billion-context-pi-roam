@@ -10,8 +10,8 @@
 <br />
 <a href="https://github.com/ranxianglei/billion-context">billion-context</a> ·
 <a href="https://github.com/ranxianglei/billion-context-pi">billion-context-pi</a> ·
-<a href="https://github.com/ranxianglei/acp-kernel">acp-kernel</a> ·
-<a href="https://github.com/ranxianglei/billion-context-dsh">billion-context-dsh</a>
+<a href="https://github.com/ranxianglei/billion-context-dsh">billion-context-dsh</a> ·
+<a href="https://github.com/ranxianglei/acp-kernel">acp-kernel</a>
 </p>
 
 <p align="center">
@@ -34,20 +34,27 @@
 
 当对话变长，模型会耗尽上下文。多数工具直接硬截断——悄悄丢弃早期消息。**billion-context-pi-roam** 给模型一个 `compress` 工具：由 LLM 决定**何时**、**压缩什么**，写成高保真摘要，保留关键细节（文件路径、决策、错误信息）的同时回收上下文空间。
 
-这是 ACP（Active Context Pruning，源自 [billion-context](https://github.com/ranxianglei/billion-context)）在 **Pi Roam** 上的**纯进程内**原生插件适配——与 [billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh) 对 DeepSeek Harness 的做法同构：
+这是 [billion-context](https://github.com/ranxianglei/billion-context)（bili）的**协作插件协议 v2** 在 Pi Roam 上的实现——与 [billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh)、[billion-context-pi](https://github.com/ranxianglei/billion-context-pi) 同一协议家族：
 
-- **零代理、零子进程** —— 压缩账本直接住在插件里，在 fetch 层就地折叠请求历史；不弹任何终端窗口
+- **薄管道** —— 插件只做两件事：把模型请求经代理过账 + 原样注册/转发代理下发的工具。压缩内核、折叠、引用、nudge 全部在 bili 代理里，**单一事实来源，永不漂移**（bili 升级无需动插件）
 - **模型驱动** —— 摘要由模型自己书写，没有第二次 LLM 摘要调用
-- **持久且可恢复** —— 账本按会话落盘（`~/.local/share/billion-context-pi-roam/`）；`decompress` 可恢复原文，`search_context` 可在块内查找
-- **原生直通** —— 四个工具以 `direct: true` 注册，直接出现在模型的函数列表里
+- **持久且可恢复** —— 折叠块存进 bili 的会话库；`decompress` 可恢复原文，`search_context` 可在块内查找
+- **即插即用** —— 工具 schema 直接来自代理 manifest；代理不在时插件自动停用（不压缩，但绝不弄坏会话）
+- **零子进程** —— 插件本身不启动任何进程；bili 代理正常以无窗口守护方式运行
 
 ## 工作原理
 
-1. **fetch 补丁**（`patch.ts` + `acp.ts`）：在 Pi Roam 的 server 与每个会话 worker 里包一层 `globalThis.fetch`。发往所配模型 host 的每个请求，其 `messages` 数组先与**进程内账本**对账（按内容哈希对齐、新消息分配 `mNNNNN` 引用），再按压缩账本折叠：被折叠的范围替换为一段 `[ACP] Compressed mX–mY` 摘要消息。折叠边界自动外扩，保证 toolCall/toolResult 配对不被拆散。
-2. **模型工具**（`worker.ts`）：四个 direct 工具直接操作账本——`compress` 写入折叠（重复压缩同一范围即分层蒸馏 tier 2/3），`decompress` 只读恢复原文，`search_context` 在摘要与被折叠原文中检索，`acp_status` 给出上下文分解与可压缩范围表。
-3. **系统提示段**（ACP guidance）：一次性注入压缩哲学，让模型知道何时调用、摘要写什么。
+1. **fetch 补丁**（`patch.ts`）：在 Pi Roam 的 server 与每个会话 worker 里包一层 `globalThis.fetch`，给发往所配模型 host 的请求盖上身份头（`x-bili-plugin: pi-roam`、会话 id、上下文窗口、模型名），并把请求路由到本地 bili 代理的 `/bili/...` 直通地址。代理由此看到完整对话流，负责折叠历史与注入 nudge。
+2. **工具直通**（`worker.ts` + `client.ts`）：启动时拉取代理 manifest，把 `toolNames` 列出的工具**原样注册**为 direct 模型工具（schema 逐字来自代理）；模型调用时转发 `POST /__bili/plugin/tool`，结果逐字返回。
 
-压缩、蒸馏、恢复、检索全部在本进程内完成；账本落盘，重启不失。
+## 前置条件
+
+安装并启动 bili 代理：
+
+```bash
+npm install -g billion-context
+bili start          # 默认 127.0.0.1:8787；Web UI: http://127.0.0.1:8787/__bili/sessions
+```
 
 ## 安装
 
@@ -79,6 +86,7 @@ git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plug
 ```json
 {
   "enabled": true,
+  "origin": "http://127.0.0.1:8787",
   "hosts": ["llm.keboda.com"],
   "contextWindow": 200000
 }
@@ -86,20 +94,23 @@ git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plug
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `enabled` | `true` | 总开关；`false` 时 fetch 补丁不安装、工具不注册 |
-| `hosts` | `[]`（**必配**） | 需要过账本的模型 API host 列表（精确或子域匹配）；loopback 地址永不过账 |
-| `contextWindow` | `200000` | `acp_status` 压力计算用的上下文窗口大小 |
+| `enabled` | `true` | 总开关；`false` 时不装补丁、不注册工具 |
+| `origin` | `http://127.0.0.1:8787` | 本地 bili 代理地址（设置环境变量 `BILLION_CONTEXT_PROXY` 可覆盖，MITM 模式同款） |
+| `hosts` | `[]`（**必配**） | 需要过 bili 的模型 API host 列表（精确或子域匹配）；loopback 地址永不过账 |
+| `contextWindow` | `200000` | 上报给代理的上下文窗口（nudge 压力计算用它，优先于代理内置表） |
 
-**验证**：新开会话让模型调用 `acp_status`——能看到 CONTEXT BREAKDOWN 即挂载成功。
+**验证**：新开会话让模型调用 `acp_status`——能看到 bili 的块账本即挂载成功；bili 会话列表（`/__bili/sessions`）应出现 `clientHint: pi-roam` 的会话。
 
 ## 模型工具
 
+工具集合与 schema 由运行中的 bili 代理通过 manifest 下发（注册什么就有什么），典型为：
+
 | 工具 | 作用 |
 | --- | --- |
-| `compress` | 用你书写的紧凑摘要替换一段会话范围（startId/endId 来自 acp_status 的范围表）；对某块的同一范围再次压缩 = 分层蒸馏（tier 2/3） |
-| `decompress` | 恢复已压缩块的原始内容（只读；`toFile` 可落盘） |
-| `search_context` | 按关键词搜索压缩块摘要与被折叠原文（拉丁词干 + CJK bigram 计分）；命中回链所属块 |
-| `acp_status` | CONTEXT BREAKDOWN：视图 token 与窗口占比、压缩块账本、可压缩范围表（其引用即 `compress` 的 startId/endId） |
+| `compress` | 用你书写的紧凑摘要替换一段会话范围；对某块再次压缩 = 分层蒸馏（tier 2/3） |
+| `decompress` | 恢复已压缩块的原始内容（只读） |
+| `search_context` | 按关键词搜索压缩块摘要与被折叠原文；命中回链所属块 |
+| `acp_status` | CONTEXT BREAKDOWN：视图 token、压缩块账本、可压缩范围表 |
 
 ## 架构
 
@@ -107,21 +118,22 @@ git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plug
 ├── plugin.json    # Pi Roam 插件清单（shin.billion-context）
 ├── plugin.ts      # 插件入口
 ├── server.ts      # server 进程 facet：安装 fetch 补丁
-├── worker.ts      # worker 进程 facet：fetch 补丁 + 四个 direct 模型工具 + ACP 系统提示段
-├── patch.ts       # globalThis.fetch 补丁（host 匹配、消息折叠、幂等）
-└── acp.ts         # 进程内 ACP 内核：账本、引用对账、折叠、蒸馏、检索、状态报告、落盘
+├── worker.ts      # worker 进程 facet：fetch 补丁 + 会话身份 + 按 manifest 注册工具（协议 §1/§3）
+├── patch.ts       # globalThis.fetch 补丁：身份头 + /bili/ 直通路由（协议 §2）
+├── client.ts      # 协议客户端：manifest 拉取 + 工具转发（协议 §1/§3）
+└── config.ts      # ~/.config/pi/billion-context.json
 ```
 
 ## 上游项目与致谢
 
 | 上游项目 | 作者 | 角色 |
 |---|---|---|
-| **[billion-context](https://github.com/ranxianglei/billion-context)** | [ranxianglei](https://github.com/ranxianglei) | ACP 哲学与工具语义的源头 |
+| **[billion-context](https://github.com/ranxianglei/billion-context)** | [ranxianglei](https://github.com/ranxianglei) | 压缩内核与代理本体（bili）；协作插件协议的定义者 |
+| **[billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh)** | [ranxianglei](https://github.com/ranxianglei) | DeepSeek Harness 适配器；打包与文档形态参考 |
 | **[billion-context-pi](https://github.com/ranxianglei/billion-context-pi)** | [ranxianglei](https://github.com/ranxianglei) | pi.dev 官方适配器 |
-| **[billion-context-dsh](https://github.com/ranxianglei/billion-context-dsh)** | [ranxianglei](https://github.com/ranxianglei) | DeepSeek Harness 适配器；**进程内零代理**的路线与打包形态参考 |
 | **[Pi Roam](https://pi.dev)** | Earendil Inc | 本插件所扩展的宿主平台 |
 
-本项目是 Pi Roam 的原创粘合层（进程内核、账本与折叠引擎为本仓库实现）；上游版权与许可归其各自作者所有。
+本项目是 Pi Roam 的原创粘合层；上游版权与许可归其各自作者所有。
 
 ## License
 
