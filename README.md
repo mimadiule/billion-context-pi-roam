@@ -40,7 +40,7 @@
 - **模型驱动** —— 摘要由模型自己书写，没有第二次 LLM 摘要调用
 - **持久且可恢复** —— 折叠块存进 bili 的会话库；`decompress` 可恢复原文，`search_context` 可在块内查找
 - **即插即用** —— 工具 schema 直接来自代理 manifest；代理不在时插件自动停用（不压缩，但绝不弄坏会话）
-- **零子进程** —— 插件本身不启动任何进程；bili 代理正常以无窗口守护方式运行
+- **零子进程** —— 插件本身不启动任何进程；bili 代理正常以无窗口守护方式运行（插件负责保活，见下）
 
 ## 工作原理
 
@@ -110,6 +110,8 @@ git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plug
 | `origin` | `http://127.0.0.1:8787` | 本地 bili 代理地址（设置环境变量 `BILLION_CONTEXT_PROXY` 可覆盖，MITM 模式同款）。**以 bili 实际监听端口为准**——若代理以 `bili start --port <n>` 等方式跑在其它端口（如 18787），`origin` 必须跟着改，否则插件拉不到 manifest、会静默自停用（不压缩，但会话不受影响）。 |
 | `hosts` | `[]`（**必配**） | 需要过 bili 的模型 API host 列表（精确或子域匹配）；loopback 地址永不过账 |
 | `contextWindow` | `200000` | 上报给代理的上下文窗口（nudge 压力计算用它，优先于代理内置表） |
+
+**代理生命周期（v0.2.0 起）**：server facet 启动时对代理做**深度探测**（`health` + `manifest` 都要通，两次探测须同一 `instanceId`，父进程看门狗已"武装"但父进程已死的"将死"实例不算可用），spawn 后 2 秒复探确认稳定；之后**每 30 秒心跳**一次，发现代理失联即自动重启。因此 bili 挂掉最多 30 秒内自愈，不需要手动干预。
 
 **验证**：新开会话让模型调用 `acp_status`——能看到 bili 的块账本即挂载成功；bili 会话列表（`/__bili/sessions`）应出现 `clientHint: pi-roam` 的会话。
 

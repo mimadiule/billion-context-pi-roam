@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "shin.billion-context",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Billion Context",
 	"description": "Model-driven context compression (ACP) for Pi Roam: the plugin starts and attaches to the bili proxy, exposes compress/decompress/search_context/acp_status as model tools, and embeds the proxy's Web UI as an app."
 }
