@@ -1,8 +1,9 @@
 {
 	"name": "billion-context-pi-roam",
 	"version": "0.2.0",
-	"description": "Billion-Context (ACP) for Pi Roam — model-driven context compression as a native Pi Roam plugin. The plugin self-starts the bili proxy (no console window, parent-pid watchdog), forwards compress/decompress/search_context/acp_status to it, and embeds its Web UI as a Pi Roam app.",
+	"description": "Model-driven context compression (ACP) for Pi Roam: the plugin starts and attaches to the bili proxy, exposes compress/decompress/search_context/acp_status as model tools, and embeds the proxy's Web UI as an app.",
 	"keywords": [
+		"pi-roam-plugin",
 		"pi-roam",
 		"pi",
 		"billion-context",
