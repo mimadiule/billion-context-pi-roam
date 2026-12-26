@@ -107,7 +107,7 @@ git clone https://github.com/mimadiule/billion-context-pi-roam ~/.config/pi/plug
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `enabled` | `true` | 总开关；`false` 时不装补丁、不注册工具 |
-| `origin` | `http://127.0.0.1:8787` | 本地 bili 代理地址（设置环境变量 `BILLION_CONTEXT_PROXY` 可覆盖，MITM 模式同款） |
+| `origin` | `http://127.0.0.1:8787` | 本地 bili 代理地址（设置环境变量 `BILLION_CONTEXT_PROXY` 可覆盖，MITM 模式同款）。**以 bili 实际监听端口为准**——若代理以 `bili start --port <n>` 等方式跑在其它端口（如 18787），`origin` 必须跟着改，否则插件拉不到 manifest、会静默自停用（不压缩，但会话不受影响）。 |
 | `hosts` | `[]`（**必配**） | 需要过 bili 的模型 API host 列表（精确或子域匹配）；loopback 地址永不过账 |
 | `contextWindow` | `200000` | 上报给代理的上下文窗口（nudge 压力计算用它，优先于代理内置表） |
 
