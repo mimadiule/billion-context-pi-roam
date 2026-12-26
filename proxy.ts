@@ -22,7 +22,48 @@ function delay(ms: number): Promise<void> {
 	return promise;
 }
 
-export type ProxyHealth = { ok?: boolean; pid?: number; version?: string };
+export type ProxyHealth = {
+	ok?: boolean;
+	pid?: number;
+	version?: string;
+	instanceId?: string;
+	watchdog?: { armed?: boolean; parentPid?: number };
+};
+
+/** False when the pid is definitely gone (ESRCH); true when it exists or we cannot tell. */
+function pidAlive(pid: number | undefined): boolean {
+	if (!pid || pid <= 0 || pid === process.pid) return true;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Deep probe: the proxy answers health AND its manifest endpoint works (exercises the session
+ * store and tool assembly that a bare `ok` does not). Also reports whether the instance is
+ * "doomed": its parent-pid watchdog is armed but the parent is already dead, so it will exit on
+ * its own shortly — it must not be treated as a usable proxy. */
+export async function probeDeep(origin: string): Promise<{ health: ProxyHealth; doomed: boolean } | undefined> {
+	const health = await probeHealth(origin);
+	if (!health) return undefined;
+	try {
+		const response = await fetch(`${origin}/__bili/plugin/manifest`, {
+			signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+		});
+		if (!response.ok) return undefined;
+		const manifest = (await response.json()) as { ok?: boolean; toolNames?: string[] };
+		if (!manifest.ok || !manifest.toolNames?.length) return undefined;
+	} catch {
+		return undefined;
+	}
+	const doomed =
+		health.watchdog?.armed === true &&
+		typeof health.watchdog.parentPid === "number" &&
+		!pidAlive(health.watchdog.parentPid);
+	return { health, doomed };
+}
 
 /** Probe `/__bili/health`; undefined when unreachable or not a healthy bili proxy. */
 export async function probeHealth(origin: string): Promise<ProxyHealth | undefined> {
@@ -57,14 +98,19 @@ export function findProxyScript(): string | undefined {
 	return undefined;
 }
 
-/** True when the first healthy probe is followed, START_STABLE_MS later, by a second one: a proxy
- * that dies right after binding (stale lock, crash on init) is not "ready". */
+/** True when the first healthy probe is followed, START_STABLE_MS later, by a second deep probe
+ * from the SAME instance: a proxy that dies right after binding (stale lock, crash on init) or
+ * one being replaced mid-probe by another instance (flapping port) is not "ready". */
 export async function probeStable(origin: string): Promise<ProxyHealth | undefined> {
-	const first = await probeHealth(origin);
-	if (!first) return undefined;
+	const first = await probeDeep(origin);
+	if (!first || first.doomed) return undefined;
 	await delay(START_STABLE_MS);
-	const second = await probeHealth(origin);
-	return second ? first : undefined;
+	const second = await probeDeep(origin);
+	if (!second || second.doomed) return undefined;
+	if (first.health.instanceId && second.health.instanceId && first.health.instanceId !== second.health.instanceId) {
+		return undefined;
+	}
+	return second.health;
 }
 
 /** Ensure a bili proxy is reachable at the configured origin. Returns its origin or undefined. */
@@ -73,7 +119,17 @@ export async function ensureProxy(): Promise<string | undefined> {
 	if (!config.enabled) return undefined;
 	const explicit = process.env.BILLION_CONTEXT_PROXY?.trim();
 	const origin = explicit || config.origin;
-	if (await probeHealth(origin)) return origin;
+	const attached = await probeDeep(origin);
+	if (attached && !attached.doomed) return origin;
+	// A watchdog-doomed instance still holds the port; wait briefly for it to exit, then spawn ours.
+	if (attached?.doomed) {
+		console.warn(`[billion-context] proxy at ${origin} is watchdog-doomed (parent gone); waiting for it to exit`);
+		const deadline = Date.now() + SPAWN_WAIT_MS;
+		while (Date.now() < deadline) {
+			await delay(SPAWN_POLL_MS * 4);
+			if (!(await probeHealth(origin))) break;
+		}
+	}
 	// An explicit BILLION_CONTEXT_PROXY is an attach target: never spawn a second proxy behind it.
 	if (explicit) return undefined;
 	const script = findProxyScript();
