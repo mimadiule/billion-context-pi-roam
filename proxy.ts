@@ -10,6 +10,17 @@ import { readConfig } from "./config.ts";
 const HEALTH_TIMEOUT_MS = 2000;
 const SPAWN_WAIT_MS = 15_000;
 const SPAWN_POLL_MS = 250;
+/** After the first healthy probe, re-probe at this delay to make sure the spawned proxy stays up
+ * (a proxy that binds the port and then dies must not be reported as ready). */
+const START_STABLE_MS = 2_000;
+/** Heartbeat: re-probe the proxy this often and respawn it when it has died. */
+const HEARTBEAT_MS = 30_000;
+
+function delay(ms: number): Promise<void> {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	setTimeout(resolve, ms);
+	return promise;
+}
 
 export type ProxyHealth = { ok?: boolean; pid?: number; version?: string };
 
@@ -46,6 +57,16 @@ export function findProxyScript(): string | undefined {
 	return undefined;
 }
 
+/** True when the first healthy probe is followed, START_STABLE_MS later, by a second one: a proxy
+ * that dies right after binding (stale lock, crash on init) is not "ready". */
+export async function probeStable(origin: string): Promise<ProxyHealth | undefined> {
+	const first = await probeHealth(origin);
+	if (!first) return undefined;
+	await delay(START_STABLE_MS);
+	const second = await probeHealth(origin);
+	return second ? first : undefined;
+}
+
 /** Ensure a bili proxy is reachable at the configured origin. Returns its origin or undefined. */
 export async function ensureProxy(): Promise<string | undefined> {
 	const config = await readConfig();
@@ -77,13 +98,40 @@ export async function ensureProxy(): Promise<string | undefined> {
 	child.unref();
 	const deadline = Date.now() + SPAWN_WAIT_MS;
 	while (Date.now() < deadline) {
-		if (await probeHealth(origin)) return origin;
+		if (await probeStable(origin)) return origin;
 		const { promise, resolve } = Promise.withResolvers<void>();
 		setTimeout(resolve, SPAWN_POLL_MS);
 		await promise;
 	}
-	console.warn(
-		`[billion-context] spawned proxy (pid ${child.pid}) did not become healthy at ${origin}; tools disabled`,
-	);
+	console.warn(`[billion-context] spawned proxy (pid ${child.pid}) did not stay healthy at ${origin}; tools disabled`);
 	return undefined;
+}
+
+/**
+ * Keep the proxy alive for the process's lifetime: probe every HEARTBEAT_MS and re-run
+ * ensureProxy when it is gone. Initial state is re-checked too, so a proxy that died between
+ * server start and the first beat is respawned here. Returns a stop function (never in practice).
+ */
+export function startProxyHeartbeat(): () => void {
+	let ensuring = false;
+	const beat = () => {
+		if (ensuring) return;
+		ensuring = true;
+		void (async () => {
+			try {
+				const config = await readConfig();
+				if (!config.enabled) return;
+				if (await probeHealth(config.origin)) return;
+				console.warn(`[billion-context] heartbeat: proxy at ${config.origin} is down; restarting it`);
+				const ready = await ensureProxy();
+				if (ready) console.log(`[billion-context] heartbeat: proxy ready again at ${ready}`);
+				else console.warn(`[billion-context] heartbeat: restart failed; will retry next beat`);
+			} finally {
+				ensuring = false;
+			}
+		})();
+	};
+	const timer = setInterval(beat, HEARTBEAT_MS);
+	timer.unref?.();
+	return () => clearInterval(timer);
 }
